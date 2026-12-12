@@ -8,7 +8,9 @@ Early development: the workspace contains an initial ordered policy evaluator.
 Rules support IP prefixes, domain selectors, and application identifiers.
 Evaluation borrows input and action data and uses prebuilt candidate indexes.
 The first matching rule wins, even across different selector types.
-Full network plan compilation and integration are not implemented yet.
+`PolicyPlan::compile` adds a bounded analysis of shadowed rules and classifier
+requirements without changing evaluation semantics. OS network configuration
+and integration are not implemented yet.
 
 The development workspace requires Rust 1.100 or newer.
 
