@@ -4,19 +4,22 @@ Rust policy compiler that turns domain, IP, and application rules into platform-
 
 ## Status
 
-**Bootstrap stage.** This repository currently contains repository workflow,
-policies, and packaging scaffolding ported from
-[net-lattice](https://github.com/F000NKKK/net-lattice), the first crate in the
-Lattice networking ecosystem. The `0.1.0` crate is a placeholder: no policy
-compiler or functional public API has landed yet.
+**Early development.** The workspace now includes an initial platform-neutral
+policy evaluator for IPv4/IPv6 prefixes, exact or suffix domain selectors,
+and application identifiers. Rules are ordered, conjunctive, and use an explicit
+fallback action. Policy construction transfers ownership; evaluation borrows
+inputs and selected actions without heap allocation.
+
+This is not yet a full policy compiler: indexed matching, platform plan
+compilation, DNS integration, and SDK integration remain future work.
 
 The development workspace requires Rust 1.100 or newer.
 
 ## The Lattice ecosystem
 
 Net Lattice and DNS Lattice have stable 1.x releases; Tunnel Lattice has
-published pre-1.0 releases. Flow Lattice and SDK Lattice remain bootstrap
-projects. See each repository for its current release and development status.
+published pre-1.0 releases. Flow Lattice is in early development; SDK Lattice remains a bootstrap
+project. See each repository for its current release and development status.
 
 | Crate | Purpose |
 | --- | --- |
