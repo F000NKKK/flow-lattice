@@ -23,8 +23,25 @@ Empty domains and rules following a catch-all are detected even with a zero
 budget. Diagnostics never change classification semantics. The analysis does
 not detect coverage by a union of several rules.
 
+`PolicyStore` publishes complete precompiled plans using a generation check.
+Readers acquire immutable `PolicySnapshot` handles and can evaluate them
+without holding a lock. Existing snapshots remain valid after publication.
+Stale writers are rejected; generation numbers never wrap. Publication is
+atomic replacement, not incremental compilation.
+
+Run the observational benchmark from the workspace root:
+
+```sh
+cargo run --release -p flow-lattice --example policy_bench
+````
+
+It prints CSV for 1,000, 10,000, and 100,000 rules, with late hits and misses,
+unique domain keys and shared application keys. It compares indexed and linear
+lookup, snapshot acquisition plus lookup, and records compilation time with
+optional diagnostics disabled. No speedup is assumed or enforced.
+
 OS route/firewall installation, DNS integration, SDK integration, and
-performance benchmarks remain future work.
+incremental compilation remain future work.
 
 The development workspace requires Rust 1.100 or newer.
 
