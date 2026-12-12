@@ -859,4 +859,162 @@ mod tests {
                 .is_some_and(|bucket| bucket.contains(&3))
         );
     }
+
+    #[test]
+    fn plan_reports_shadowed_rules_without_changing_decisions() {
+        let rules = vec![
+            Rule {
+                destination: IpPrefix::new(ip("192.0.2.0"), 24),
+                domain: Some(DomainMatch::Suffix("EXAMPLE.COM.".into())),
+                application: None,
+                action: Action::Block,
+            },
+            Rule {
+                destination: IpPrefix::new(ip("192.0.2.128"), 25),
+                domain: Some(DomainMatch::Exact("a.example.com".into())),
+                application: Some("browser".into()),
+                action: Action::Route("shadowed".into()),
+            },
+            Rule {
+                destination: IpPrefix::new(ip("198.51.100.0"), 24),
+                domain: Some(DomainMatch::Exact("a.example.com".into())),
+                application: None,
+                action: Action::Direct,
+            },
+            Rule {
+                destination: None,
+                domain: Some(DomainMatch::Exact(".".into())),
+                application: None,
+                action: Action::Route("impossible".into()),
+            },
+        ];
+        let plan = PolicyPlan::compile(rules, Action::Direct, CompileOptions::default());
+        assert_eq!(
+            plan.diagnostics(),
+            &[
+                PolicyDiagnostic::Shadowed {
+                    rule_index: 1,
+                    by_rule: 0,
+                    different_action: true,
+                },
+                PolicyDiagnostic::EmptyDomain { rule_index: 3 },
+            ]
+        );
+        assert_eq!(
+            plan.requirements(),
+            &PlanRequirements {
+                destination_ip: true,
+                domain: true,
+                blocking: true,
+                ..PlanRequirements::default()
+            }
+        );
+        assert!(plan.analysis_complete());
+        let flow = Flow {
+            destination: Some(ip("192.0.2.129")),
+            domain: Some("a.example.com"),
+            application: Some("browser"),
+        };
+        assert_eq!(plan.policy().evaluate(&flow).rule_index, Some(0));
+        let (rules, fallback) = plan.into_policy().into_parts();
+        assert_eq!(rules.len(), 4);
+        assert_eq!(fallback, Action::Direct);
+    }
+
+    #[test]
+    fn analysis_budget_does_not_limit_evaluation_or_catch_all_detection() {
+        let rules = vec![
+            Rule {
+                destination: None,
+                domain: None,
+                application: Some("browser".into()),
+                action: Action::Direct,
+            },
+            Rule {
+                destination: None,
+                domain: None,
+                application: Some("browser".into()),
+                action: Action::Block,
+            },
+            Rule {
+                destination: None,
+                domain: None,
+                application: None,
+                action: Action::Direct,
+            },
+            Rule {
+                destination: None,
+                domain: None,
+                application: Some("mail".into()),
+                action: Action::Route("unreachable".into()),
+            },
+        ];
+        let plan = PolicyPlan::compile(
+            rules,
+            Action::Route("unreachable-fallback".into()),
+            CompileOptions { max_comparisons: 0 },
+        );
+        assert!(!plan.analysis_complete());
+        assert_eq!(plan.comparisons(), 0);
+        assert_eq!(
+            plan.diagnostics(),
+            &[PolicyDiagnostic::Shadowed {
+                rule_index: 3,
+                by_rule: 2,
+                different_action: true,
+            }]
+        );
+        assert!(plan.requirements().blocking);
+        assert!(!plan.requirements().named_routes);
+        let flow = Flow {
+            application: Some("browser"),
+            ..Flow::default()
+        };
+        assert_eq!(plan.policy().evaluate(&flow).rule_index, Some(0));
+        assert_eq!(plan.policy().evaluate(&Flow::default()).rule_index, Some(2));
+    }
+
+    #[test]
+    fn fallback_requirements_and_prefix_family_are_preserved() {
+        let plan = PolicyPlan::compile(
+            vec![
+                Rule {
+                    destination: IpPrefix::new(ip("0.0.0.0"), 0),
+                    domain: None,
+                    application: None,
+                    action: Action::Block,
+                },
+                Rule {
+                    destination: IpPrefix::new(ip("2001:db8::"), 32),
+                    domain: None,
+                    application: None,
+                    action: Action::Direct,
+                },
+            ],
+            Action::Route("default".into()),
+            CompileOptions { max_comparisons: 1 },
+        );
+        assert!(plan.diagnostics().is_empty());
+        assert!(plan.analysis_complete());
+        assert_eq!(plan.comparisons(), 1);
+        assert!(plan.requirements().named_routes);
+        assert!(plan.requirements().destination_ip);
+    }
+
+    #[test]
+    fn domain_coverage_respects_exact_suffix_and_label_boundaries() {
+        let exact = DomainMatch::Exact("example.com".into());
+        let suffix = DomainMatch::Suffix("EXAMPLE.COM.".into());
+        assert!(domain_covers(&suffix, &exact));
+        assert!(!domain_covers(&exact, &suffix));
+        assert!(domain_covers(
+            &suffix,
+            &DomainMatch::Suffix("a.example.com".into())
+        ));
+        assert!(!domain_covers(
+            &suffix,
+            &DomainMatch::Exact("notexample.com".into())
+        ));
+        assert!(!domain_covers(&suffix, &DomainMatch::Suffix(".".into())));
+    }
 }
