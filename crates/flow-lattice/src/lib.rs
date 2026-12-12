@@ -5,6 +5,10 @@
 
 #![forbid(unsafe_code)]
 
+mod store;
+
+pub use store::{PolicySnapshot, PolicyStore, PublishError};
+
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::{BuildHasher, Hasher};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
