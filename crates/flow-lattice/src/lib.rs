@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::{HashMap, hash_map::RandomState};
+use std::hash::{BuildHasher, Hasher};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 fn mask_v4(length: u8) -> u32 {
@@ -170,20 +172,143 @@ pub struct Decision<'a> {
     pub action: &'a Action,
 }
 
+/// Each rule is indexed under exactly one necessary selector. Hash hits
+/// are candidates only: Rule::matches is authoritative, including collisions.
+#[derive(Debug, Default)]
+struct RuleIndex {
+    hash_state: RandomState,
+    applications: HashMap<u64, Vec<usize>>,
+    exact_domains: HashMap<u64, Vec<usize>>,
+    suffix_domains: HashMap<u64, Vec<usize>>,
+    prefixes: HashMap<(IpAddr, u8), Vec<usize>>,
+    v4_lengths: Vec<u8>,
+    v6_lengths: Vec<u8>,
+    catch_all: Option<usize>,
+}
+
+fn normalized_domain(domain: &str) -> &str {
+    domain.strip_suffix('.').unwrap_or(domain)
+}
+
+fn domain_hash(state: &RandomState, name: &str) -> u64 {
+    let mut hasher = state.build_hasher();
+    for byte in name.bytes().rev() {
+        hasher.write_u8(byte.to_ascii_lowercase());
+    }
+    hasher.finish()
+}
+
+impl RuleIndex {
+    fn new(rules: &[Rule]) -> Self {
+        let mut result = Self::default();
+        for (index, rule) in rules.iter().enumerate() {
+            if let Some(name) = rule.application.as_deref() {
+                let key = result.hash_state.hash_one(name);
+                result.applications.entry(key).or_default().push(index);
+            } else if let Some(domain) = &rule.domain {
+                let (name, buckets) = match domain {
+                    DomainMatch::Exact(name) => (name, &mut result.exact_domains),
+                    DomainMatch::Suffix(name) => (name, &mut result.suffix_domains),
+                };
+                let name = normalized_domain(name);
+                if !name.is_empty() {
+                    let key = domain_hash(&result.hash_state, name);
+                    buckets.entry(key).or_default().push(index);
+                }
+            } else if let Some(prefix) = &rule.destination {
+                let lengths = match prefix.network() {
+                    IpAddr::V4(_) => &mut result.v4_lengths,
+                    IpAddr::V6(_) => &mut result.v6_lengths,
+                };
+                if !lengths.contains(&prefix.length()) {
+                    lengths.push(prefix.length());
+                }
+                result
+                    .prefixes
+                    .entry((prefix.network(), prefix.length()))
+                    .or_default()
+                    .push(index);
+            } else {
+                // All subsequent rules are unreachable.
+                result.catch_all = Some(index);
+                break;
+            }
+        }
+        result
+    }
+
+    fn first_match(&self, rules: &[Rule], flow: &Flow<'_>) -> Option<usize> {
+        let mut best = self.catch_all;
+        let mut consider = |bucket: Option<&Vec<usize>>| {
+            if let Some(bucket) = bucket {
+                for &index in bucket {
+                    // Insertion order makes every bucket ascending.
+                    if best.is_some_and(|current| index >= current) {
+                        break;
+                    }
+                    if rules[index].matches(flow) {
+                        best = Some(index);
+                        break;
+                    }
+                }
+            }
+        };
+
+        if let Some(name) = flow.application {
+            consider(self.applications.get(&self.hash_state.hash_one(name)));
+        }
+        if let Some(name) = flow.domain {
+            let name = normalized_domain(name);
+            if !name.is_empty() {
+                // Hash reversed bytes once; every label boundary exposes the
+                // same hash as an independently indexed suffix.
+                let mut hasher = self.hash_state.build_hasher();
+                for (offset, byte) in name.bytes().rev().enumerate() {
+                    if byte == b'.' && offset > 0 {
+                        consider(self.suffix_domains.get(&hasher.finish()));
+                    }
+                    hasher.write_u8(byte.to_ascii_lowercase());
+                }
+                let key = hasher.finish();
+                consider(self.suffix_domains.get(&key));
+                consider(self.exact_domains.get(&key));
+            }
+        }
+        if let Some(address) = flow.destination {
+            let lengths = match address {
+                IpAddr::V4(_) => &self.v4_lengths,
+                IpAddr::V6(_) => &self.v6_lengths,
+            };
+            for &length in lengths {
+                if let Some(prefix) = IpPrefix::new(address, length) {
+                    consider(self.prefixes.get(&(prefix.network(), length)));
+                }
+            }
+        }
+        best
+    }
+}
+
 /// An immutable, ordered policy with an explicit fallback.
 ///
-/// Rule order is preserved and the first matching rule wins. This initial
-/// evaluator scans rules linearly and uses no temporary heap storage.
+/// Rule order is preserved and the first matching rule wins. An index is
+/// built once; evaluation visits candidate buckets without temporary storage.
 #[derive(Debug)]
 pub struct Policy {
     rules: Vec<Rule>,
     fallback: Action,
+    index: RuleIndex,
 }
 
 impl Policy {
     /// Takes ownership of rules and fallback without cloning either.
     pub fn new(rules: Vec<Rule>, fallback: Action) -> Self {
-        Self { rules, fallback }
+        let index = RuleIndex::new(&rules);
+        Self {
+            rules,
+            fallback,
+            index,
+        }
     }
 
     /// Borrows the ordered rules.
@@ -198,13 +323,11 @@ impl Policy {
 
     /// Selects the first matching rule or the fallback without allocation.
     pub fn evaluate(&self, flow: &Flow<'_>) -> Decision<'_> {
-        for (index, rule) in self.rules.iter().enumerate() {
-            if rule.matches(flow) {
-                return Decision {
-                    rule_index: Some(index),
-                    action: &rule.action,
-                };
-            }
+        if let Some(index) = self.index.first_match(&self.rules, flow) {
+            return Decision {
+                rule_index: Some(index),
+                action: &self.rules[index].action,
+            };
         }
         Decision {
             rule_index: None,
