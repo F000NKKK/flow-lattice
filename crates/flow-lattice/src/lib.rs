@@ -7,6 +7,14 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+fn mask_v4(length: u8) -> u32 {
+    u32::MAX.checked_shl(32 - u32::from(length)).unwrap_or(0)
+}
+
+fn mask_v6(length: u8) -> u128 {
+    u128::MAX.checked_shl(128 - u32::from(length)).unwrap_or(0)
+}
+
 /// A canonical IPv4 or IPv6 network prefix.
 #[derive(Debug, PartialEq, Eq)]
 pub struct IpPrefix {
@@ -20,13 +28,11 @@ impl IpPrefix {
     pub fn new(address: IpAddr, length: u8) -> Option<Self> {
         let network = match address {
             IpAddr::V4(address) if length <= 32 => {
-                let mask = u32::MAX.checked_shl(32 - u32::from(length)).unwrap_or(0);
+                let mask = mask_v4(length);
                 IpAddr::V4(Ipv4Addr::from(u32::from(address) & mask))
             }
             IpAddr::V6(address) if length <= 128 => {
-                let mask = u128::MAX
-                    .checked_shl(128 - u32::from(length))
-                    .unwrap_or(0);
+                let mask = mask_v6(length);
                 IpAddr::V6(Ipv6Addr::from(u128::from(address) & mask))
             }
             _ => return None,
@@ -48,15 +54,11 @@ impl IpPrefix {
     pub fn contains(&self, address: IpAddr) -> bool {
         match (self.network, address) {
             (IpAddr::V4(network), IpAddr::V4(address)) => {
-                let mask = u32::MAX
-                    .checked_shl(32 - u32::from(self.length))
-                    .unwrap_or(0);
+                let mask = mask_v4(self.length);
                 u32::from(address) & mask == u32::from(network)
             }
             (IpAddr::V6(network), IpAddr::V6(address)) => {
-                let mask = u128::MAX
-                    .checked_shl(128 - u32::from(self.length))
-                    .unwrap_or(0);
+                let mask = mask_v6(self.length);
                 u128::from(address) & mask == u128::from(network)
             }
             _ => false,
