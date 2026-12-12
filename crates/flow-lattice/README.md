@@ -12,6 +12,11 @@ The first matching rule wins, even across different selector types.
 requirements without changing evaluation semantics. OS network configuration
 and integration are not implemented yet.
 
+`PolicyStore` supports atomic publication of complete compiled plans with
+versioned snapshots and stale-writer protection. For observational performance
+measurements, run `cargo run --release -p flow-lattice --example policy_bench`
+from the workspace root.
+
 The development workspace requires Rust 1.100 or newer.
 
 ## License
