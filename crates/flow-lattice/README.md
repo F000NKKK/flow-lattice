@@ -4,7 +4,10 @@ Rust policy compiler that turns domain, IP, and application rules into platform-
 
 ## Status
 
-Bootstrap stage: version 0.1.0 is a placeholder with no functional public API.
+Early development: the workspace contains an initial ordered policy evaluator.
+Rules support IP prefixes, domain selectors, and application identifiers.
+Evaluation borrows input and action data; matching currently uses a linear scan.
+Full network plan compilation and integration are not implemented yet.
 
 The development workspace requires Rust 1.100 or newer.
 
