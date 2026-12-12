@@ -10,8 +10,14 @@ and application identifiers. Rules are ordered, conjunctive, and use an explicit
 fallback action. Policy construction transfers ownership; evaluation borrows
 inputs and selected actions without heap allocation.
 
-This is not yet a full policy compiler: indexed matching, platform plan
-compilation, DNS integration, and SDK integration remain future work.
+Rules are indexed by one necessary selector: application, domain, or IP prefix.
+Evaluation hashes domain suffixes in one reverse pass and probes only configured
+prefix lengths. Every candidate is verified against the complete rule; the
+lowest matching rule index wins. Hash collisions cannot change decisions.
+Index storage is allocated at construction; lookup does not allocate.
+
+This is not yet a full policy compiler: platform plan compilation, DNS
+integration, SDK integration, and performance benchmarks remain future work.
 
 The development workspace requires Rust 1.100 or newer.
 
