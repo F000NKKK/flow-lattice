@@ -16,8 +16,15 @@ prefix lengths. Every candidate is verified against the complete rule; the
 lowest matching rule index wins. Hash collisions cannot change decisions.
 Index storage is allocated at construction; lookup does not allocate.
 
-This is not yet a full policy compiler: platform plan compilation, DNS
-integration, SDK integration, and performance benchmarks remain future work.
+`PolicyPlan::compile` builds an indexed classifier and reports conservative
+metadata/action requirements and unreachable rules. Optional single-rule
+coverage checks have a configurable comparison budget (100,000 by default).
+Empty domains and rules following a catch-all are detected even with a zero
+budget. Diagnostics never change classification semantics. The analysis does
+not detect coverage by a union of several rules.
+
+OS route/firewall installation, DNS integration, SDK integration, and
+performance benchmarks remain future work.
 
 The development workspace requires Rust 1.100 or newer.
 
