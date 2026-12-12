@@ -473,4 +473,154 @@ mod tests {
         assert_eq!(policy.evaluate(&flow).rule_index, Some(0));
         assert_eq!(policy.evaluate(&flow).action, &Action::Block);
     }
+
+    #[test]
+    fn indexed_policy_agrees_with_linear_reference() {
+        let domains = [
+            None,
+            Some("example.com"),
+            Some("EXAMPLE.COM."),
+            Some("a.example.com"),
+            Some("notexample.com"),
+            Some("example.com.evil"),
+            Some(""),
+            Some("."),
+            Some("..example.com"),
+            Some("example.com.."),
+            Some("é.example.com"),
+        ];
+        let addresses = [
+            None,
+            Some(ip("192.0.2.1")),
+            Some(ip("192.0.2.128")),
+            Some(ip("198.51.100.1")),
+            Some(ip("2001:db8::1")),
+            Some(ip("2001:db9::1")),
+        ];
+        let apps = [None, Some("browser"), Some("Browser"), Some("mail"), Some("")];
+
+        // Rotate the rules so each selector can outrank the others.
+        for rotation in 0..10 {
+            let mut rules = vec![
+                Rule {
+                    destination: IpPrefix::new(ip("192.0.2.0"), 24),
+                    domain: Some(DomainMatch::Suffix("example.com".into())),
+                    application: Some("browser".into()),
+                    action: Action::Block,
+                },
+                Rule {
+                    destination: None,
+                    domain: Some(DomainMatch::Exact("EXAMPLE.COM.".into())),
+                    application: None,
+                    action: Action::Route("exact".into()),
+                },
+                Rule {
+                    destination: IpPrefix::new(ip("192.0.2.128"), 25),
+                    domain: None,
+                    application: None,
+                    action: Action::Route("subnet".into()),
+                },
+                Rule {
+                    destination: None,
+                    domain: Some(DomainMatch::Suffix("example.com".into())),
+                    application: None,
+                    action: Action::Route("suffix".into()),
+                },
+                Rule {
+                    destination: IpPrefix::new(ip("2001:db8::"), 32),
+                    domain: None,
+                    application: None,
+                    action: Action::Block,
+                },
+                Rule {
+                    destination: None,
+                    domain: None,
+                    application: Some("mail".into()),
+                    action: Action::Direct,
+                },
+                Rule {
+                    destination: IpPrefix::new(ip("0.0.0.0"), 0),
+                    domain: None,
+                    application: None,
+                    action: Action::Route("ipv4".into()),
+                },
+                Rule {
+                    destination: None,
+                    domain: Some(DomainMatch::Suffix(".".into())),
+                    application: None,
+                    action: Action::Block,
+                },
+                Rule {
+                    destination: None,
+                    domain: Some(DomainMatch::Suffix(".example.com".into())),
+                    application: None,
+                    action: Action::Block,
+                },
+                Rule {
+                    destination: None,
+                    domain: Some(DomainMatch::Exact("example.com..".into())),
+                    application: None,
+                    action: Action::Block,
+                },
+            ];
+            rules.rotate_left(rotation);
+            let policy = Policy::new(rules, Action::Direct);
+
+            for domain in domains {
+                for destination in addresses {
+                    for application in apps {
+                        let flow = Flow {
+                            destination,
+                            domain,
+                            application,
+                        };
+                        let expected = policy.rules().iter().position(|rule| rule.matches(&flow));
+                        let decision = policy.evaluate(&flow);
+                        assert_eq!(decision.rule_index, expected, "{flow:?}");
+                        let action = expected
+                            .map(|index| &policy.rules()[index].action)
+                            .unwrap_or(policy.fallback());
+                        assert!(std::ptr::eq(action, decision.action));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hash_candidates_are_verified_and_catch_all_caps_the_index() {
+        let rule = |application: Option<&str>, action| Rule {
+            destination: None,
+            domain: None,
+            application: application.map(Into::into),
+            action,
+        };
+        let mut policy = Policy::new(
+            vec![
+                rule(Some("wrong"), Action::Block),
+                rule(Some("right"), Action::Direct),
+                rule(None, Action::Route("fallback-rule".into())),
+                rule(Some("unreachable"), Action::Block),
+            ],
+            Action::Block,
+        );
+        let key = policy.index.hash_state.hash_one("right");
+        // Simulate a collision without relying on a particular hash algorithm.
+        policy.index.applications.insert(key, vec![0, 1]);
+        let flow = Flow {
+            application: Some("right"),
+            ..Flow::default()
+        };
+        assert_eq!(policy.evaluate(&flow).rule_index, Some(1));
+        assert_eq!(policy.evaluate(&Flow::default()).rule_index, Some(2));
+        let unreachable = policy.index.hash_state.hash_one("unreachable");
+        // Even if that hash collides with an earlier entry, index 3 is absent.
+        assert!(
+            !policy
+                .index
+                .applications
+                .get(&unreachable)
+                .is_some_and(|bucket| bucket.contains(&3))
+        );
+    }
 }
