@@ -316,6 +316,11 @@ impl Policy {
         &self.rules
     }
 
+    /// Recovers owned rules and fallback, discarding the compiled index.
+    pub fn into_parts(self) -> (Vec<Rule>, Action) {
+        (self.rules, self.fallback)
+    }
+
     /// Borrows the fallback action.
     pub fn fallback(&self) -> &Action {
         &self.fallback
@@ -333,6 +338,237 @@ impl Policy {
             rule_index: None,
             action: &self.fallback,
         }
+    }
+}
+
+/// Resource requirements inferred from potentially reachable rules.
+///
+/// These are conservative: partially overlapping rules can contribute
+/// requirements even when their action is never selected in practice.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PlanRequirements {
+    /// Destination IP metadata may affect the decision.
+    pub destination_ip: bool,
+    /// Destination domain metadata may affect the decision.
+    pub domain: bool,
+    /// Application identity may affect the decision.
+    pub application: bool,
+    /// A potentially reachable action denies traffic.
+    pub blocking: bool,
+    /// A potentially reachable action selects a named outbound.
+    pub named_routes: bool,
+}
+
+impl PlanRequirements {
+    fn include_action(&mut self, action: &Action) {
+        match action {
+            Action::Direct => {}
+            Action::Block => self.blocking = true,
+            Action::Route(_) => self.named_routes = true,
+        }
+    }
+
+    fn include_rule(&mut self, rule: &Rule) {
+        self.destination_ip |= rule.destination.is_some();
+        self.domain |= rule.domain.is_some();
+        self.application |= rule.application.is_some();
+        self.include_action(&rule.action);
+    }
+}
+
+/// A finding produced while compiling a policy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PolicyDiagnostic {
+    /// An empty domain selector can never match.
+    EmptyDomain {
+        /// Index of the impossible rule.
+        rule_index: usize,
+    },
+    /// A single earlier rule covers every input matched by this rule.
+    Shadowed {
+        /// Index of the unreachable rule.
+        rule_index: usize,
+        /// Index of a covering earlier rule.
+        by_rule: usize,
+        /// Whether the two rules select different actions.
+        different_action: bool,
+    },
+}
+
+/// Limits optional pairwise shadowing checks during plan compilation.
+///
+/// Empty selectors and rules after a catch-all are detected independently
+/// of the limit. A limit of zero disables optional pairwise checks.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// Maximum number of earlier-rule comparisons.
+    pub max_comparisons: usize,
+}
+
+impl Default for CompileOptions {
+    fn default() -> Self {
+        Self {
+            max_comparisons: 100_000,
+        }
+    }
+}
+
+/// A platform-neutral policy plan with bounded static analysis.
+///
+/// The policy and its index are owned once. Diagnostics do not change rule
+/// order or actions. This plan describes classifier requirements; it does not
+/// install OS routes, firewall rules, DNS configuration, or tunnels.
+#[derive(Debug)]
+pub struct PolicyPlan {
+    policy: Policy,
+    requirements: PlanRequirements,
+    diagnostics: Vec<PolicyDiagnostic>,
+    comparisons: usize,
+    analysis_complete: bool,
+}
+
+fn domain_name(selector: &DomainMatch) -> &str {
+    match selector {
+        DomainMatch::Exact(name) | DomainMatch::Suffix(name) => normalized_domain(name),
+    }
+}
+
+fn impossible(rule: &Rule) -> bool {
+    rule.domain
+        .as_ref()
+        .is_some_and(|selector| domain_name(selector).is_empty())
+}
+
+fn catch_all(rule: &Rule) -> bool {
+    rule.destination.is_none() && rule.domain.is_none() && rule.application.is_none()
+}
+
+fn domain_covers(earlier: &DomainMatch, later: &DomainMatch) -> bool {
+    let a = domain_name(earlier).as_bytes();
+    let b = domain_name(later).as_bytes();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    match earlier {
+        DomainMatch::Exact(_) => {
+            matches!(later, DomainMatch::Exact(_)) && a.eq_ignore_ascii_case(b)
+        }
+        DomainMatch::Suffix(_) => {
+            a.eq_ignore_ascii_case(b)
+                || b.len().checked_sub(a.len()).is_some_and(|start| {
+                    start > 0 && b[start - 1] == b'.' && b[start..].eq_ignore_ascii_case(a)
+                })
+        }
+    }
+}
+
+fn covers(earlier: &Rule, later: &Rule) -> bool {
+    !impossible(earlier)
+        && earlier.destination.as_ref().is_none_or(|a| {
+            later
+                .destination
+                .as_ref()
+                .is_some_and(|b| a.length() <= b.length() && a.contains(b.network()))
+        })
+        && earlier
+            .domain
+            .as_ref()
+            .is_none_or(|a| later.domain.as_ref().is_some_and(|b| domain_covers(a, b)))
+        && earlier
+            .application
+            .as_deref()
+            .is_none_or(|a| later.application.as_deref() == Some(a))
+}
+
+impl PolicyPlan {
+    /// Builds the classifier and analyzes provably unreachable rules.
+    ///
+    /// The comparison budget only limits diagnostics, not classification.
+    /// Coverage by a union of several earlier rules is not analyzed.
+    pub fn compile(rules: Vec<Rule>, fallback: Action, options: CompileOptions) -> Self {
+        let mut diagnostics = Vec::new();
+        let mut requirements = PlanRequirements::default();
+        let mut comparisons = 0;
+        let mut analysis_complete = true;
+        let mut unconditional: Option<usize> = None;
+
+        for (rule_index, rule) in rules.iter().enumerate() {
+            if impossible(rule) {
+                diagnostics.push(PolicyDiagnostic::EmptyDomain { rule_index });
+                continue;
+            }
+
+            let mut covering_rule = unconditional;
+            if covering_rule.is_none() {
+                for (earlier_index, earlier) in rules[..rule_index].iter().enumerate() {
+                    if comparisons == options.max_comparisons {
+                        analysis_complete = false;
+                        break;
+                    }
+                    comparisons += 1;
+                    if covers(earlier, rule) {
+                        covering_rule = Some(earlier_index);
+                        break;
+                    }
+                }
+            }
+
+            if let Some(by_rule) = covering_rule {
+                diagnostics.push(PolicyDiagnostic::Shadowed {
+                    rule_index,
+                    by_rule,
+                    different_action: rules[by_rule].action != rule.action,
+                });
+            } else {
+                requirements.include_rule(rule);
+            }
+
+            if unconditional.is_none() && catch_all(rule) {
+                unconditional = Some(rule_index);
+            }
+        }
+
+        if unconditional.is_none() {
+            requirements.include_action(&fallback);
+        }
+
+        Self {
+            policy: Policy::new(rules, fallback),
+            requirements,
+            diagnostics,
+            comparisons,
+            analysis_complete,
+        }
+    }
+
+    /// The compiled classifier.
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// Metadata and action requirements.
+    pub fn requirements(&self) -> &PlanRequirements {
+        &self.requirements
+    }
+
+    /// Static findings in original rule order.
+    pub fn diagnostics(&self) -> &[PolicyDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Number of pairwise comparisons actually performed.
+    pub fn comparisons(&self) -> usize {
+        self.comparisons
+    }
+
+    /// Whether all required single-rule coverage checks fit the budget.
+    pub fn analysis_complete(&self) -> bool {
+        self.analysis_complete
+    }
+
+    /// Transfers ownership of the classifier without cloning.
+    pub fn into_policy(self) -> Policy {
+        self.policy
     }
 }
 
