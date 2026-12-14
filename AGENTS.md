@@ -8,9 +8,8 @@ This file is the repository entry point for Codex and collaborating agents.
 Before changing anything, read:
 
 1. `index.md` for the workspace map and dependency direction;
-2. the architecture documents, once they exist (`ARCHITECTURE.md` /
-   `ARCHITECTURE.ru.md` are not yet written for this repository — it is
-   currently in the bootstrap stage);
+2. [ARCHITECTURE.md](ARCHITECTURE.md) and its Russian counterpart
+   [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md);
 3. `.codex/README.md`, the applicable rules in `.codex/rules/`, and the
    selected role profile in `.codex/agents/`;
 4. the active task workspace: logically `./ai/<task-name>/`, stored in this
@@ -20,6 +19,13 @@ The active task workspace owns its `plan.md`, `AUDIT.md`, and `adr/` records.
 Read them before implementation, update the audit after every bounded slice,
 and write an ADR before changing a public contract or reversing an accepted
 decision. Never mix unrelated or future work into the active task directory.
+
+## Domain-specific architecture constraints
+
+Flow owns pure ordered policy semantics and immutable publication.
+Do not expose mutable rule traversal that invalidates a compiled index.
+Keep classification independent of OS effects and runtime; justify any
+crate extraction with the shared boundary criteria.
 
 ## Agent pipeline
 
