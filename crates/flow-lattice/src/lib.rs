@@ -737,7 +737,13 @@ mod tests {
             Some(ip("2001:db8::1")),
             Some(ip("2001:db9::1")),
         ];
-        let apps = [None, Some("browser"), Some("Browser"), Some("mail"), Some("")];
+        let apps = [
+            None,
+            Some("browser"),
+            Some("Browser"),
+            Some("mail"),
+            Some(""),
+        ];
 
         // Rotate the rules so each selector can outrank the others.
         for rotation in 0..10 {

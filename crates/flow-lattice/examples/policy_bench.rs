@@ -44,11 +44,7 @@ fn run(count: u32, shared_application: bool) {
         .collect();
 
     let start = Instant::now();
-    let plan = PolicyPlan::compile(
-        rules,
-        Action::Direct,
-        CompileOptions { max_comparisons: 0 },
-    );
+    let plan = PolicyPlan::compile(rules, Action::Direct, CompileOptions { max_comparisons: 0 });
     let build_ms = start.elapsed().as_secs_f64() * 1e3;
     let store = PolicyStore::new(plan);
     let snapshot = store.snapshot();
