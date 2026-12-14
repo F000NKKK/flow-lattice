@@ -1,4 +1,24 @@
-# Flow Lattice
+<div align="center">
+
+<a id="top"></a>
+
+# 🧭 Flow Lattice
+
+### Allocation-free policy evaluation and immutable snapshots
+
+[![CI](https://github.com/F000NKKK/flow-lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/F000NKKK/flow-lattice/actions/workflows/ci.yml)
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+[![MSRV](https://img.shields.io/badge/MSRV-1.100-lightgrey.svg)](Cargo.toml)
+
+🇺🇸 **English** | 🇷🇺 [Русский](README.ru.md)
+
+[Architecture](ARCHITECTURE.md) • [Source](crates/) • [Development](#-development)
+
+</div>
+
+---
+
+## 📖 Overview
 
 Rust policy compiler that turns domain, IP, and application rules into platform-neutral network plans for the Lattice networking stack.
 
@@ -33,23 +53,21 @@ Run the observational benchmark from the workspace root:
 
 ```sh
 cargo run --release -p flow-lattice --example policy_bench
-````
+```
 
 It prints CSV for 1,000, 10,000, and 100,000 rules, with late hits and misses,
 unique domain keys and shared application keys. It compares indexed and linear
 lookup, snapshot acquisition plus lookup, and records compilation time with
 optional diagnostics disabled. No speedup is assumed or enforced.
 
-OS route/firewall installation, DNS integration, SDK integration, and
-incremental compilation remain future work.
+OS route/firewall installation, DNS integration and incremental compilation remain future work. SDK Lattice provides a borrowed IP-to-Flow adapter.
 
 The development workspace requires Rust 1.100 or newer.
 
 ## The Lattice ecosystem
 
 Net Lattice and DNS Lattice have stable 1.x releases; Tunnel Lattice has
-published pre-1.0 releases. Flow Lattice is in early development; SDK Lattice remains a bootstrap
-project. See each repository for its current release and development status.
+published pre-1.0 releases. Flow Lattice and SDK Lattice are in active development. See each repository for its current release and development status.
 
 | Crate | Purpose |
 | --- | --- |
@@ -67,3 +85,12 @@ the most valuable contribution at this stage.
 ## License
 
 Licensed under the [Mozilla Public License 2.0](LICENSE).
+
+## 🛠️ Development
+
+```sh
+cargo check --workspace
+cargo test --workspace
+```
+
+See the architecture and repository CI for the supported feature matrix.
