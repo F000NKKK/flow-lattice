@@ -71,3 +71,19 @@ Verify indexed evaluation against linear first-match semantics, missing
 metadata, label and prefix boundaries, bounded diagnostics, snapshot lifetime,
 stale writers and generation exhaustion. Record benchmark methodology and
 results separately; no speedup is implied.
+
+## Executable workspace boundary
+
+The [architecture checker](scripts/check_architecture.py) verifies the
+intentional single-crate workspace, absence of normal, build and development
+dependencies, empty defaults and empty platform composition selectors. A new
+crate or dependency requires a documented boundary decision. This preserves
+the pure policy evaluation layer; it does not prove evaluation correctness,
+allocation behavior or snapshot concurrency safety.
+
+The independent workflow runs at MSRV Rust 1.100. Local commands:
+
+```sh
+python3 scripts/check_architecture.py --self-test
+python3 scripts/check_architecture.py
+```
