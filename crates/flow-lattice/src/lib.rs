@@ -696,6 +696,50 @@ mod tests {
     }
 
     #[test]
+    fn first_rule_short_circuit_still_requires_all_selectors() {
+        let policy = Policy::new(
+            vec![
+                Rule {
+                    application: Some("writer".into()),
+                    domain: Some(DomainMatch::Suffix("example.test".into())),
+                    destination: IpPrefix::new(ip("192.0.2.0"), 24),
+                    action: Action::Block,
+                },
+                Rule {
+                    application: None,
+                    domain: Some(DomainMatch::Exact("a.example.test".into())),
+                    destination: None,
+                    action: Action::Direct,
+                },
+            ],
+            Action::Route("fallback".into()),
+        );
+        let flow = Flow {
+            application: Some("writer"),
+            domain: Some("a.example.test"),
+            destination: Some(ip("192.0.2.1")),
+        };
+        assert_eq!(policy.evaluate(&flow).rule_index, Some(0));
+        for other in [
+            Flow {
+                application: None,
+                ..flow
+            },
+            Flow {
+                destination: Some(ip("2001:db8::1")),
+                ..flow
+            },
+        ] {
+            assert_eq!(policy.evaluate(&other).rule_index, Some(1));
+        }
+        let other = Flow {
+            domain: Some("b.invalid"),
+            ..flow
+        };
+        assert_eq!(policy.evaluate(&other).rule_index, None);
+    }
+
+    #[test]
     fn empty_policy_and_catch_all_are_distinct() {
         let flow = Flow::default();
         let empty = Policy::new(Vec::new(), Action::Direct);
